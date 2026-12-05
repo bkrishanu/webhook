@@ -10,6 +10,10 @@ HookNest gives every visitor a **permanent webhook URL** and shows each HTTP req
 |---|---|
 | ![Response editor with {{placeholder}} chips, starter templates and a live preview](docs/screenshots/response-editor.png) | ![Response sent panel showing the rendered JSON body and response headers](docs/screenshots/response-sent.png) |
 
+| Forwarding editor | Forwarding delivery log |
+|---|---|
+| ![Forwarding editor: destinations with on/off switches, a templated body with live preview, a secret Authorization header and a condition](docs/screenshots/forwarding-editor.png) | ![Forwarding panel on a request: two successful deliveries and one failed with 503, each with Resend](docs/screenshots/forwarding-log.png) |
+
 <details>
 <summary>Light theme</summary>
 
@@ -102,6 +106,8 @@ Open **Forwarding** in the dashboard and add one or more destinations (up to 10)
 - **Delivery log:** each request shows every forward's status code, timing and response body. You can **Resend** to one destination (ignoring its conditions and on/off switch) or to all of them, and **Send test** from the editor before saving.
 
 **Presets:** Any webhook URL, Zapier / Make / n8n, Slack, Discord, Microsoft Teams (Workflows), Facebook Page post (Graph API), Pinterest pin (API v5), and Custom API request.
+
+![Preset picker for a new forwarding destination](docs/screenshots/forwarding-presets.png)
 
 > **Social apps:** Facebook and Pinterest only accept posts through their APIs, with an access token from a developer app on their platform. Put the token in a secret `Authorization` header. Instagram publishing needs two API calls in a row, which a single forward can't do, so forward to Zapier or Make and post to Instagram from there.
 
