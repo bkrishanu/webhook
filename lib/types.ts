@@ -40,6 +40,76 @@ export const DEFAULT_RESPONSE: ResponseConfig = {
   headers: [],
 };
 
+// ---------------- Forwarding ----------------
+
+export type ConditionOp = "equals" | "not_equals" | "contains" | "not_contains" | "exists" | "not_exists" | "matches";
+
+export interface ForwardCondition {
+  /** A placeholder path, e.g. "method", "body.type", "headers.x-github-event". */
+  field: string;
+  op: ConditionOp;
+  value: string;
+}
+
+export interface ForwardHeader {
+  id: string;
+  key: string;
+  /** Accepts {{placeholders}}. For secret headers the API never returns the stored value. */
+  value: string;
+  secret: boolean;
+  /** Set by the API on secret headers that have a stored value (value is then ""). */
+  hasValue?: boolean;
+}
+
+export interface ForwardDestination {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** Accepts {{placeholders}}. */
+  url: string;
+  /** "original": replay the incoming request. "custom": build a new request from templates. */
+  mode: "original" | "custom";
+  /** Original mode: add the sub-path and query string after /h/<id> to the URL. */
+  appendPath: boolean;
+  /** Custom mode only. */
+  method: string;
+  contentType: string;
+  body: string;
+  headers: ForwardHeader[];
+  /** All must match for the request to be forwarded. */
+  conditions: ForwardCondition[];
+  /** Preset this destination was created from, for display only. */
+  preset?: string;
+}
+
+export interface ForwardConfig {
+  destinations: ForwardDestination[];
+}
+
+export interface Delivery {
+  id: string;
+  destinationId: string;
+  destinationName: string;
+  method: string;
+  url: string;
+  at: number;
+  durationMs: number;
+  /** "skipped" = conditions didn't match or forwarding was blocked. */
+  outcome: "success" | "failed" | "skipped";
+  status?: number;
+  error?: string;
+  responseContentType?: string;
+  responseBody?: string;
+  responseTruncated?: boolean;
+  /** True when sent from the dashboard's Resend button. */
+  manual?: boolean;
+}
+
+export const MAX_DESTINATIONS = 10;
+export const MAX_DELIVERIES_PER_REQUEST = 30;
+export const FORWARD_TIMEOUT_MS = 10_000;
+export const MAX_DELIVERY_RESPONSE_CHARS = 4_000;
+
 export const MAX_REQUESTS = 500;
 export const RETENTION_SECONDS = 7 * 24 * 60 * 60;
 export const MAX_BODY_BYTES = 100 * 1024;

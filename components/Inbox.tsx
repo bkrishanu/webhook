@@ -1,9 +1,10 @@
 "use client";
 
-import { Activity, AlertTriangle, Bookmark, Braces, RefreshCw, Send, Settings2, Sparkles, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Bookmark, Braces, Forward, RefreshCw, Send, Settings2, Sparkles, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CapturedRequest } from "@/lib/types";
+import type { CapturedRequest, Delivery, ForwardConfig } from "@/lib/types";
+import { ForwardingSettings } from "./ForwardingSettings";
 import { MAX_REQUESTS } from "@/lib/types";
 import { newHookId, saveHookId } from "@/lib/client";
 import { CopyButton } from "./CopyButton";
@@ -26,6 +27,9 @@ export function Inbox({ hookId }: { hookId: string }) {
   const [method, setMethod] = useState("ALL");
   const [showSettings, setShowSettings] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
+  const [showForwarding, setShowForwarding] = useState(false);
+  const [forwarding, setForwarding] = useState<ForwardConfig | null>(null);
+  const [deliveries, setDeliveries] = useState<Record<string, Delivery[]>>({});
   const [now, setNow] = useState(() => Date.now());
   const latestRef = useRef(0);
 
@@ -33,7 +37,25 @@ export function Inbox({ hookId }: { hookId: string }) {
     setOrigin(window.location.origin);
     saveHookId(hookId);
     setHasDraft(hasResponseDraft(hookId));
+    fetch(`/api/hooks/${hookId}/forwards`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c: ForwardConfig | null) => c && setForwarding(c))
+      .catch(() => {});
   }, [hookId]);
+
+  const activeForwards = forwarding?.destinations.filter((d) => d.enabled).length ?? 0;
+
+  /** Resends a request (to one destination, or to all enabled ones). */
+  const resend = async (reqId: string, destinationId?: string) => {
+    const res = await fetch(`/api/hooks/${hookId}/requests/${reqId}/forward`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ destinationId }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? "Resend failed");
+    setDeliveries((prev) => ({ ...prev, [reqId]: data.deliveries }));
+  };
 
   const webhookUrl = `${origin}/h/${hookId}`;
   const dashboardUrl = `${origin}/inbox/${hookId}`;
@@ -57,6 +79,9 @@ export function Inbox({ hookId }: { hookId: string }) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? "Could not load requests");
         merge(data.requests, full);
+        if (data.deliveries) {
+          setDeliveries((prev) => (full ? data.deliveries : { ...prev, ...data.deliveries }));
+        }
         setError("");
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not load requests");
@@ -114,6 +139,7 @@ export function Inbox({ hookId }: { hookId: string }) {
   const clearAll = async () => {
     if (!confirm("Delete all requests for this webhook URL?")) return;
     setRequests([]);
+    setDeliveries({});
     setSelectedId(null);
     await fetch(`/api/hooks/${hookId}/requests`, { method: "DELETE" });
   };
@@ -139,6 +165,15 @@ export function Inbox({ hookId }: { hookId: string }) {
               <span className="hidden sm:inline">Response</span>
               {hasDraft && (
                 <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400" title="Unsaved response draft" />
+              )}
+            </button>
+            <button type="button" onClick={() => setShowForwarding(true)} className="btn-ghost">
+              <Forward className="h-4 w-4" />
+              <span className="hidden sm:inline">Forwarding</span>
+              {activeForwards > 0 && (
+                <span className="rounded-md bg-emerald-400/15 px-1.5 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-300">
+                  {activeForwards}
+                </span>
               )}
             </button>
             <button type="button" onClick={createNew} className="btn-primary">
@@ -188,7 +223,7 @@ export function Inbox({ hookId }: { hookId: string }) {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 xl:w-[26rem]">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:w-[36rem]">
               <Stat icon={<Activity className="h-3.5 w-3.5" />} label="Captured" value={String(requests.length)} />
               <Stat icon={<Zap className="h-3.5 w-3.5" />} label="Last 60s" value={String(lastMinute)} />
               <button
@@ -201,6 +236,25 @@ export function Inbox({ hookId }: { hookId: string }) {
                 </div>
                 <div className="mt-1 truncate font-display text-sm font-semibold text-slate-700 group-hover:text-accent-600 dark:text-slate-200 dark:group-hover:text-accent-300">
                   {hasDraft ? <span className="text-amber-600 dark:text-amber-300">Unsaved draft →</span> : "Configure →"}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowForwarding(true)}
+                className="group rounded-xl border border-slate-200 bg-white/60 p-3 text-left transition hover:border-accent-400/50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:hover:bg-accent-500/10"
+              >
+                <div className="label-xs flex items-center gap-1.5">
+                  <Forward className="h-3.5 w-3.5 text-accent-500 dark:text-accent-400" /> Forwarding
+                </div>
+                <div className="mt-1 truncate font-display text-sm font-semibold text-slate-700 group-hover:text-accent-600 dark:text-slate-200 dark:group-hover:text-accent-300">
+                  {activeForwards > 0 ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgb(52_211_153)]" />
+                      {activeForwards} active →
+                    </span>
+                  ) : (
+                    "Set up →"
+                  )}
                 </div>
               </button>
             </div>
@@ -233,12 +287,22 @@ export function Inbox({ hookId }: { hookId: string }) {
             onMethod={setMethod}
             onClearAll={clearAll}
             now={now}
+            deliveries={deliveries}
           />
         </aside>
 
         <main className={`scrollbar-thin min-w-0 flex-1 overflow-y-auto lg:block ${selected ? "block" : "hidden"}`}>
           {selected ? (
-            <RequestDetail req={selected} onDelete={() => deleteOne(selected.id)} onBack={() => setSelectedId(null)} />
+            <RequestDetail
+              req={selected}
+              onDelete={() => deleteOne(selected.id)}
+              onBack={() => setSelectedId(null)}
+              deliveries={deliveries[selected.id]}
+              forwarding={forwarding}
+              onResend={(destinationId) => resend(selected.id, destinationId)}
+              onOpenForwarding={() => setShowForwarding(true)}
+              now={now}
+            />
           ) : (
             loaded && (
               <div className="mx-auto flex max-w-2xl flex-col items-center py-12 text-center">
@@ -273,6 +337,15 @@ export function Inbox({ hookId }: { hookId: string }) {
           )}
         </main>
       </div>
+
+      {showForwarding && (
+        <ForwardingSettings
+          hookId={hookId}
+          sample={selected ?? requests[0] ?? null}
+          onClose={() => setShowForwarding(false)}
+          onSaved={setForwarding}
+        />
+      )}
 
       {showSettings && (
         <ResponseSettings

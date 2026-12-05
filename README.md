@@ -51,6 +51,7 @@ curl -X POST https://webhook-olive-chi.vercel.app/h/<id> \
 - Pretty-printed, collapsible **JSON viewer**, a form-field table and base64 display for binary bodies.
 - **Custom response:** set the status code, content type, body and extra headers your URL replies with.
 - **Dynamic responses:** use `{{placeholders}}` in the response body and header values to send back attributes from each incoming request (see below). A live preview, click-to-insert placeholders and a **Response sent** panel on every request show what callers received.
+- **Forwarding:** send a copy of each request to other apps and webhooks (Slack, Discord, Teams, Zapier/Make, Facebook Page, Pinterest, any URL), unchanged or reshaped with templates, with conditions, a delivery log and one-click resend (see below).
 - **Search and method filter**, **copy as cURL**, **delete** one request or **clear all**.
 - **Live updates** every 3 seconds (paused while the tab is hidden). Dark theme by default, with a light theme toggle.
 - No login. The user's ID is kept in the browser, and the dashboard link (`/inbox/<id>`) can be bookmarked to open it on any device.
@@ -90,6 +91,22 @@ Missing values become an empty string. When the content type contains `json`, st
 
 Tip: in a request's detail view, click a body key, query name or header name to copy its placeholder.
 
+## Forwarding to other apps
+
+Open **Forwarding** in the dashboard and add one or more destinations (up to 10). Each incoming request is forwarded **after** the caller has received its response, so a slow or failing destination never delays or breaks the original sender.
+
+- **Forward as-is:** replays the same method, headers (signature headers such as `Stripe-Signature` included) and body to another URL. Tick *Add the sub-path and query string* to turn `/h/<id>/orders?x=1` into `<destination>/orders?x=1`.
+- **Custom request:** choose the method, content type, body and headers yourself, using the same `{{placeholders}}` as responses. Placeholders in the URL are URL-encoded.
+- **Conditions:** forward only when every rule matches, for example `body.type` *equals* `order.created`, or `headers.x-github-event` *exists*.
+- **Secret headers:** mark a header (such as `Authorization: Bearer …`) as secret. It is stored, but the dashboard and API never show it again. You can only replace it.
+- **Delivery log:** each request shows every forward's status code, timing and response body. You can **Resend** to one destination (ignoring its conditions and on/off switch) or to all of them, and **Send test** from the editor before saving.
+
+**Presets:** Any webhook URL, Zapier / Make / n8n, Slack, Discord, Microsoft Teams (Workflows), Facebook Page post (Graph API), Pinterest pin (API v5), and Custom API request.
+
+> **Social apps:** Facebook and Pinterest only accept posts through their APIs, with an access token from a developer app on their platform. Put the token in a secret `Authorization` header. Instagram publishing needs two API calls in a row, which a single forward can't do, so forward to Zapier or Make and post to Instagram from there.
+
+Limits and safety: 10-second timeout per destination, redirects aren't followed, and the first 4,000 characters of each response are kept. On the deployed app, private and internal addresses (localhost, 10.x, 192.168.x, cloud metadata and similar) are blocked. A webhook can't forward to itself, and a request that has already passed through 3 HookNest forwards isn't forwarded again (`X-HookNest-Hops`). Forwarded requests carry `X-HookNest-Request-Id`.
+
 ## Deploying to Vercel
 
 1. Go to [vercel.com/new](https://vercel.com/new) and **import** the GitHub repo `bkrishanu/webhook`. Keep the default settings (Framework: Next.js) and click **Deploy**.
@@ -128,6 +145,9 @@ curl -X POST http://localhost:3000/h/<your-id> \
 | `DELETE /api/hooks/:id/requests` | Delete all requests |
 | `DELETE /api/hooks/:id/requests/:reqId` | Delete one request |
 | `GET / PUT /api/hooks/:id/config` | Read or update the custom response |
+| `GET / PUT /api/hooks/:id/forwards` | Read or update forwarding destinations (secret header values are never returned) |
+| `POST /api/hooks/:id/forwards/test` | Send one destination (saved or not) a test request |
+| `POST /api/hooks/:id/requests/:reqId/forward` | Resend a stored request to one destination (`{"destinationId"}`) or all |
 
 ## Project structure
 
@@ -139,5 +159,7 @@ app/
   api/hooks/[id]/...           # dashboard API
 components/                    # UI (Inbox, RequestList, RequestDetail, JsonView, ResponseSettings…)
 lib/template.ts                # {{placeholder}} rendering for dynamic responses
+lib/forward.ts                 # server-side forwarding, URL safety checks
+lib/forward-shared.ts          # conditions, presets and validation (shared with the UI)
 lib/store.ts                   # Upstash Redis storage (in-memory fallback for local dev)
 ```

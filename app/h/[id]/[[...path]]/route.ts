@@ -1,10 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getConfig, saveRequest } from "@/lib/store";
+import { after, NextRequest, NextResponse } from "next/server";
+import { addDeliveries, getConfig, getForwards, saveRequest } from "@/lib/store";
 import { badHookId, handleError, isValidHookId } from "@/lib/api";
 import { CapturedRequest, MAX_BODY_BYTES, MAX_STORED_RESPONSE_CHARS } from "@/lib/types";
 import { renderTemplate, type TemplateContext } from "@/lib/template";
+import { forwardToAll, HOPS_HEADER } from "@/lib/forward";
 
 export const dynamic = "force-dynamic";
+// Leaves room for forwarding, which runs after the response is sent.
+export const maxDuration = 60;
 
 type Ctx = { params: Promise<{ id: string; path?: string[] }> };
 
@@ -60,7 +63,7 @@ async function capture(req: NextRequest, ctx: Ctx) {
       receivedAt: Date.now(),
     };
 
-    const config = await getConfig(id);
+    const [config, forwards] = await Promise.all([getConfig(id), getForwards(id)]);
 
     // Fill template placeholders ({{body.x}}, {{headers.y}}, ...) from this request.
     // Use the full body text, not the stored (possibly truncated) copy.
@@ -96,6 +99,25 @@ async function capture(req: NextRequest, ctx: Ctx) {
     };
 
     await saveRequest(captured);
+
+    // Forward to the configured destinations after the caller has its response.
+    if (forwards.destinations.some((d) => d.enabled)) {
+      const source = {
+        req: captured,
+        body: buf,
+        bodyText: ctx.body,
+        hops: Number(req.headers.get(HOPS_HEADER) ?? 0) || 0,
+      };
+      after(async () => {
+        try {
+          const deliveries = await forwardToAll(id, forwards.destinations, source);
+          await addDeliveries(id, captured.id, deliveries);
+        } catch (err) {
+          console.error("forwarding failed", err);
+        }
+      });
+    }
+
     return new NextResponse(noBody ? null : sentBody, { status: config.status, headers: resHeaders });
   } catch (err) {
     return handleError(err);

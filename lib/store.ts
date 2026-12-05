@@ -2,6 +2,9 @@ import { Redis } from "@upstash/redis";
 import {
   CapturedRequest,
   DEFAULT_RESPONSE,
+  Delivery,
+  ForwardConfig,
+  MAX_DELIVERIES_PER_REQUEST,
   MAX_REQUESTS,
   ResponseConfig,
   RETENTION_SECONDS,
@@ -27,9 +30,10 @@ const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TO
 const redis = url && token ? new Redis({ url, token, automaticDeserialization: false }) : null;
 
 // ---- in-memory fallback (local dev only) ----
-type Mem = { lists: Map<string, string[]>; kv: Map<string, string> };
+type Mem = { lists: Map<string, string[]>; kv: Map<string, string>; hashes: Map<string, Map<string, string>> };
 const g = globalThis as unknown as { __hooknestMem?: Mem };
-const mem: Mem = (g.__hooknestMem ??= { lists: new Map(), kv: new Map() });
+const mem: Mem = (g.__hooknestMem ??= { lists: new Map(), kv: new Map(), hashes: new Map() });
+mem.hashes ??= new Map();
 
 function ensureStorage() {
   if (!redis && process.env.NODE_ENV === "production") {
@@ -39,6 +43,8 @@ function ensureStorage() {
 
 const listKey = (hookId: string) => `hook:${hookId}:requests`;
 const configKey = (hookId: string) => `hook:${hookId}:config`;
+const forwardsKey = (hookId: string) => `hook:${hookId}:forwards`;
+const deliveriesKey = (hookId: string) => `hook:${hookId}:deliveries`;
 
 export async function saveRequest(req: CapturedRequest): Promise<void> {
   ensureStorage();
@@ -104,14 +110,103 @@ export async function deleteRequest(hookId: string, reqId: string): Promise<bool
   } else {
     mem.lists.set(key, (mem.lists.get(key) ?? []).filter((r) => r !== match));
   }
+  await deleteDeliveries(hookId, reqId);
   return true;
+}
+
+export async function getRequest(hookId: string, reqId: string): Promise<CapturedRequest | null> {
+  return (await listRequests(hookId)).find((r) => r.id === reqId) ?? null;
 }
 
 export async function clearRequests(hookId: string): Promise<void> {
   ensureStorage();
   const key = listKey(hookId);
-  if (redis) await redis.del(key);
-  else mem.lists.delete(key);
+  if (redis) await redis.del(key, deliveriesKey(hookId));
+  else {
+    mem.lists.delete(key);
+    mem.hashes.delete(deliveriesKey(hookId));
+  }
+}
+
+// ---- forwarding ----
+
+export async function getForwards(hookId: string): Promise<ForwardConfig> {
+  ensureStorage();
+  const key = forwardsKey(hookId);
+  let raw: string | null;
+  if (redis) {
+    raw = await redis.get<string>(key);
+    if (raw) await redis.expire(key, CONFIG_TTL);
+  } else {
+    raw = mem.kv.get(key) ?? null;
+  }
+  if (!raw) return { destinations: [] };
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return { destinations: Array.isArray(parsed?.destinations) ? parsed.destinations : [] };
+  } catch {
+    return { destinations: [] };
+  }
+}
+
+export async function setForwards(hookId: string, config: ForwardConfig): Promise<void> {
+  ensureStorage();
+  const key = forwardsKey(hookId);
+  const value = JSON.stringify(config);
+  if (redis) await redis.set(key, value, { ex: CONFIG_TTL });
+  else mem.kv.set(key, value);
+}
+
+/** Appends delivery attempts to a request's log (newest last). */
+export async function addDeliveries(hookId: string, reqId: string, deliveries: Delivery[]): Promise<Delivery[]> {
+  ensureStorage();
+  if (deliveries.length === 0) return (await getDeliveries(hookId, [reqId]))[reqId] ?? [];
+  const key = deliveriesKey(hookId);
+  const existing = (await getDeliveries(hookId, [reqId]))[reqId] ?? [];
+  const next = [...existing, ...deliveries].slice(-MAX_DELIVERIES_PER_REQUEST);
+  const value = JSON.stringify(next);
+  if (redis) {
+    const p = redis.pipeline();
+    p.hset(key, { [reqId]: value });
+    p.expire(key, RETENTION_SECONDS);
+    await p.exec();
+  } else {
+    const h = mem.hashes.get(key) ?? new Map<string, string>();
+    h.set(reqId, value);
+    mem.hashes.set(key, h);
+  }
+  return next;
+}
+
+export async function getDeliveries(hookId: string, reqIds: string[]): Promise<Record<string, Delivery[]>> {
+  ensureStorage();
+  const out: Record<string, Delivery[]> = {};
+  if (reqIds.length === 0) return out;
+  const key = deliveriesKey(hookId);
+  let values: (string | null)[];
+  if (redis) {
+    const res = await redis.hmget<Record<string, string | null>>(key, ...reqIds);
+    values = reqIds.map((id) => (res ? (res[id] ?? null) : null));
+  } else {
+    const h = mem.hashes.get(key);
+    values = reqIds.map((id) => h?.get(id) ?? null);
+  }
+  reqIds.forEach((id, i) => {
+    const v = values[i];
+    if (!v) return;
+    try {
+      out[id] = typeof v === "string" ? JSON.parse(v) : (v as Delivery[]);
+    } catch {
+      /* skip corrupt entry */
+    }
+  });
+  return out;
+}
+
+export async function deleteDeliveries(hookId: string, reqId: string): Promise<void> {
+  const key = deliveriesKey(hookId);
+  if (redis) await redis.hdel(key, reqId);
+  else mem.hashes.get(key)?.delete(reqId);
 }
 
 // Response config lives 30 days and is refreshed whenever it is read or saved.

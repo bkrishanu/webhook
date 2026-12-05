@@ -1,8 +1,23 @@
 "use client";
 
-import { ArrowLeft, Clock, CornerDownLeft, FileText, Globe, HardDrive, ListTree, Monitor, Terminal, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock,
+  CornerDownLeft,
+  FileText,
+  Forward,
+  Globe,
+  HardDrive,
+  ListTree,
+  Loader2,
+  Monitor,
+  RotateCw,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useState } from "react";
-import type { CapturedRequest } from "@/lib/types";
+import type { CapturedRequest, Delivery, ForwardConfig } from "@/lib/types";
+import { DeliveryRow } from "./ForwardingSettings";
 import { copyText, formatBytes, methodStyle, statusStyle, toCurl, tryParseJson } from "@/lib/client";
 import { CopyButton } from "./CopyButton";
 import { JsonView } from "./JsonView";
@@ -112,14 +127,158 @@ function Segmented({ value, onChange }: { value: boolean; onChange: (raw: boolea
   );
 }
 
+function ForwardingSection({
+  req,
+  deliveries,
+  forwarding,
+  onResend,
+  onOpenForwarding,
+  now,
+}: {
+  req: CapturedRequest;
+  deliveries?: Delivery[];
+  forwarding: ForwardConfig | null;
+  onResend: (destinationId?: string) => Promise<void>;
+  onOpenForwarding: () => void;
+  now: number;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const destinations = forwarding?.destinations ?? [];
+  const active = destinations.filter((d) => d.enabled);
+  const list = [...(deliveries ?? [])].reverse();
+
+  if (destinations.length === 0 && list.length === 0) {
+    return (
+      <button
+        type="button"
+        onClick={onOpenForwarding}
+        className="glass group flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left transition hover:border-accent-400/40"
+      >
+        <Forward className="h-4 w-4 text-accent-500" />
+        <span className="text-sm text-slate-600 dark:text-slate-300">
+          Forward requests like this one to Slack, Discord, Zapier, Facebook, Pinterest or any other webhook.
+        </span>
+        <span className="ml-auto text-sm font-medium text-accent-600 group-hover:text-accent-500 dark:text-accent-300">Set up →</span>
+      </button>
+    );
+  }
+
+  const run = async (key: string, destinationId?: string) => {
+    setBusy(key);
+    setError("");
+    try {
+      await onResend(destinationId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Resend failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pending = list.length === 0 && active.length > 0 && now - req.receivedAt < 30_000;
+
+  return (
+    <Section
+      title="Forwarding"
+      icon={<Forward className="h-4 w-4" />}
+      count={list.length || undefined}
+      actions={
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={onOpenForwarding} className="btn-ghost px-2! py-1! text-xs!">
+            Settings
+          </button>
+          {active.length > 0 && (
+            <button
+              type="button"
+              onClick={() => run("all")}
+              disabled={busy !== null}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-accent-400/40 bg-accent-500/10 px-2.5 py-1.5 text-xs font-medium text-accent-700 transition hover:bg-accent-500/20 disabled:opacity-60 dark:text-accent-200"
+            >
+              {busy === "all" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />} Resend to all
+            </button>
+          )}
+        </div>
+      }
+    >
+      {req.bodyTruncated && (
+        <p className="mb-2 text-xs text-amber-600 dark:text-amber-300">
+          Live forwarding sent the full body; resending uses the stored copy, which was cut to 100 KB.
+        </p>
+      )}
+      {error && <p className="mb-2 text-sm text-rose-600 dark:text-rose-300">{error}</p>}
+      {pending ? (
+        <p className="flex items-center gap-2 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin text-accent-500" /> Forwarding to {active.length} destination
+          {active.length > 1 ? "s" : ""}…
+        </p>
+      ) : list.length === 0 ? (
+        <p className="text-sm text-slate-500">
+          {active.length === 0 ? "Not forwarded: no destinations are turned on." : "Not forwarded. This request arrived before forwarding was set up."}
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {list.map((d) => {
+            const exists = destinations.some((x) => x.id === d.destinationId);
+            return (
+              <DeliveryRow
+                key={d.id}
+                d={d}
+                action={
+                  exists && (
+                    <button
+                      type="button"
+                      onClick={() => run(d.id, d.destinationId)}
+                      disabled={busy !== null}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-accent-500/10 hover:text-accent-600 disabled:opacity-60 dark:hover:text-accent-300"
+                      title="Send this request to this destination again (ignores conditions)"
+                    >
+                      {busy === d.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCw className="h-3 w-3" />} Resend
+                    </button>
+                  )
+                }
+              />
+            );
+          })}
+        </div>
+      )}
+      {list.length === 0 && !pending && destinations.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {destinations.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => run(d.id, d.id)}
+              disabled={busy !== null}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-accent-400/50 hover:text-accent-700 disabled:opacity-60 dark:border-white/[0.08] dark:text-slate-300 dark:hover:text-accent-200"
+            >
+              {busy === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Forward className="h-3.5 w-3.5" />} Send to {d.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 export function RequestDetail({
   req,
   onDelete,
   onBack,
+  deliveries,
+  forwarding,
+  onResend,
+  onOpenForwarding,
+  now,
 }: {
   req: CapturedRequest;
   onDelete: () => void;
   onBack: () => void;
+  deliveries?: Delivery[];
+  forwarding: ForwardConfig | null;
+  onResend: (destinationId?: string) => Promise<void>;
+  onOpenForwarding: () => void;
+  now: number;
 }) {
   const [raw, setRaw] = useState(false);
   const [rawRes, setRawRes] = useState(false);
@@ -249,6 +408,15 @@ export function RequestDetail({
           </details>
         </Section>
       )}
+
+      <ForwardingSection
+        req={req}
+        deliveries={deliveries}
+        forwarding={forwarding}
+        onResend={onResend}
+        onOpenForwarding={onOpenForwarding}
+        now={now}
+      />
 
       <Section
         title="Query parameters"

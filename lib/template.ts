@@ -133,7 +133,7 @@ export function resolvePath(ctx: TemplateContext, path: string, parsedBody?: unk
   }
 }
 
-function toText(value: unknown): string {
+export function toText(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") return value;
   if (typeof value === "object") return JSON.stringify(value);
@@ -143,10 +143,19 @@ function toText(value: unknown): string {
 /**
  * Renders a template. When `jsonMode` is true (JSON content type), plain
  * string values are escaped so `"{{body.note}}"` stays valid JSON even if
- * the note contains quotes or newlines.
+ * the note contains quotes or newlines. With "url", values are URL-encoded
+ * (for placeholders inside a destination URL).
  */
-export function renderTemplate(template: string, ctx: TemplateContext, jsonMode = false): string {
+export function renderTemplate(template: string, ctx: TemplateContext, mode: boolean | "url" = false): string {
   if (!template.includes("{{")) return template;
+  if (mode === "url") {
+    return template.replace(PLACEHOLDER, (_m, _json: string | undefined, path: string, fallback: string | undefined) => {
+      const value = resolvePath(ctx, path, parseBody(ctx.body, ctx.contentType));
+      const text = value === undefined || value === null || value === "" ? (fallback ?? "") : toText(value);
+      return encodeURIComponent(text);
+    });
+  }
+  const jsonMode = mode === true;
   const parsed = parseBody(ctx.body, ctx.contentType);
   const isMissing = (v: unknown) => v === undefined || v === null || v === "";
 

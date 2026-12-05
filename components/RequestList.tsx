@@ -1,10 +1,31 @@
 "use client";
 
-import { Radio, Search, Trash2 } from "lucide-react";
-import type { CapturedRequest } from "@/lib/types";
+import { Forward, Radio, Search, Trash2 } from "lucide-react";
+import type { CapturedRequest, Delivery } from "@/lib/types";
 import { formatBytes, methodStyle, statusStyle, timeAgo } from "@/lib/client";
 
 const METHODS = ["ALL", "GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** Forwarding status of a request, based on the latest attempt per destination. */
+function ForwardBadge({ list }: { list?: Delivery[] }) {
+  if (!list?.length) return null;
+  const latest = new Map<string, Delivery>();
+  for (const d of list) latest.set(d.destinationId, d);
+  const sent = [...latest.values()].filter((d) => d.outcome !== "skipped");
+  if (sent.length === 0) return null;
+  const failed = sent.filter((d) => d.outcome === "failed").length;
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 font-mono text-[10px] font-semibold ${
+        failed ? "text-rose-600 dark:text-rose-300" : "text-emerald-600 dark:text-emerald-300"
+      }`}
+      title={failed ? `${failed} of ${sent.length} forwards failed` : `Forwarded to ${sent.length} destination${sent.length > 1 ? "s" : ""}`}
+    >
+      <Forward className="h-3 w-3" />
+      {failed ? `${failed}✕` : sent.length}
+    </span>
+  );
+}
 
 export function RequestList({
   requests,
@@ -17,6 +38,7 @@ export function RequestList({
   onMethod,
   onClearAll,
   now,
+  deliveries,
 }: {
   requests: CapturedRequest[];
   total: number;
@@ -28,6 +50,7 @@ export function RequestList({
   onMethod: (m: string) => void;
   onClearAll: () => void;
   now: number;
+  deliveries?: Record<string, Delivery[]>;
 }) {
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -107,6 +130,7 @@ export function RequestList({
                     <div className="flex items-center gap-2">
                       <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${methodStyle(r.method)}`}>{r.method}</span>
                       <span className="min-w-0 flex-1 truncate font-mono text-xs text-slate-700 dark:text-slate-200">{r.path}</span>
+                      <ForwardBadge list={deliveries?.[r.id]} />
                       {r.response && (
                         <span className={`font-mono text-[10px] font-semibold ${statusStyle(r.response.status)}`}>{r.response.status}</span>
                       )}
