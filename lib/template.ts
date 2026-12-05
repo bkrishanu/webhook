@@ -6,7 +6,8 @@
  * Syntax:
  *   {{path}}                 value at path ("" if missing)
  *   {{path | fallback}}      fallback text when the value is missing
- *   {{json path}}            value encoded as JSON (strings get quotes)
+ *   {{json path}}            value encoded as JSON (strings get quotes;
+ *                            "{{json path}}" in quotes is not double-quoted)
  *
  * Paths:
  *   body / body.a.b / body.items[0].id   parsed JSON or form body (body alone = raw text)
@@ -33,6 +34,7 @@ export interface TemplateContext {
 }
 
 const PLACEHOLDER = /\{\{\s*(json\s+)?([^{}|]+?)\s*(?:\|\s*([^{}]*?)\s*)?\}\}/g;
+const QUOTED_JSON = /"\{\{\s*json\s+([^{}|]+?)\s*(?:\|\s*([^{}]*?)\s*)?\}\}"/g;
 
 export function hasPlaceholders(text: string): boolean {
   PLACEHOLDER.lastIndex = 0;
@@ -146,9 +148,19 @@ function toText(value: unknown): string {
 export function renderTemplate(template: string, ctx: TemplateContext, jsonMode = false): string {
   if (!template.includes("{{")) return template;
   const parsed = parseBody(ctx.body, ctx.contentType);
-  return template.replace(PLACEHOLDER, (_m, json: string | undefined, path: string, fallback: string | undefined) => {
+  const isMissing = (v: unknown) => v === undefined || v === null || v === "";
+
+  // "{{json path}}" wrapped in quotes: {{json}} already adds quotes where needed,
+  // so drop the surrounding ones instead of producing ""value"".
+  const unquoted = template.replace(QUOTED_JSON, (_m, path: string, fallback: string | undefined) => {
     const value = resolvePath(ctx, path, parsed);
-    const missing = value === undefined || value === null || value === "";
+    if (isMissing(value) && fallback !== undefined) return JSON.stringify(fallback);
+    return value === undefined ? "null" : JSON.stringify(value);
+  });
+
+  return unquoted.replace(PLACEHOLDER, (_m, json: string | undefined, path: string, fallback: string | undefined) => {
+    const value = resolvePath(ctx, path, parsed);
+    const missing = isMissing(value);
     if (json) {
       if (missing && fallback !== undefined) return fallback;
       return value === undefined ? "null" : JSON.stringify(value);

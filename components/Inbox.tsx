@@ -10,7 +10,7 @@ import { CopyButton } from "./CopyButton";
 import { Logo } from "./Logo";
 import { RequestDetail } from "./RequestDetail";
 import { RequestList } from "./RequestList";
-import { ResponseSettings } from "./ResponseSettings";
+import { ResponseSettings, hasResponseDraft } from "./ResponseSettings";
 import { ThemeToggle } from "./ThemeToggle";
 
 const POLL_MS = 3000;
@@ -25,12 +25,14 @@ export function Inbox({ hookId }: { hookId: string }) {
   const [search, setSearch] = useState("");
   const [method, setMethod] = useState("ALL");
   const [showSettings, setShowSettings] = useState(false);
+  const [hasDraft, setHasDraft] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const latestRef = useRef(0);
 
   useEffect(() => {
     setOrigin(window.location.origin);
     saveHookId(hookId);
+    setHasDraft(hasResponseDraft(hookId));
   }, [hookId]);
 
   const webhookUrl = `${origin}/h/${hookId}`;
@@ -132,9 +134,12 @@ export function Inbox({ hookId }: { hookId: string }) {
         <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-6">
           <Logo />
           <div className="flex items-center gap-1 sm:gap-2">
-            <button type="button" onClick={() => setShowSettings(true)} className="btn-ghost">
+            <button type="button" onClick={() => setShowSettings(true)} className="btn-ghost relative">
               <Settings2 className="h-4 w-4" />
               <span className="hidden sm:inline">Response</span>
+              {hasDraft && (
+                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400" title="Unsaved response draft" />
+              )}
             </button>
             <button type="button" onClick={createNew} className="btn-primary">
               <Sparkles className="h-4 w-4" />
@@ -195,7 +200,7 @@ export function Inbox({ hookId }: { hookId: string }) {
                   <Braces className="h-3.5 w-3.5 text-accent-500 dark:text-accent-400" /> Response
                 </div>
                 <div className="mt-1 truncate font-display text-sm font-semibold text-slate-700 group-hover:text-accent-600 dark:text-slate-200 dark:group-hover:text-accent-300">
-                  Configure →
+                  {hasDraft ? <span className="text-amber-600 dark:text-amber-300">Unsaved draft →</span> : "Configure →"}
                 </div>
               </button>
             </div>
@@ -270,7 +275,14 @@ export function Inbox({ hookId }: { hookId: string }) {
       </div>
 
       {showSettings && (
-        <ResponseSettings hookId={hookId} sample={selected ?? requests[0] ?? null} onClose={() => setShowSettings(false)} />
+        <ResponseSettings
+          hookId={hookId}
+          sample={selected ?? requests[0] ?? null}
+          onClose={() => {
+            setShowSettings(false);
+            setHasDraft(hasResponseDraft(hookId));
+          }}
+        />
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { Braces, Eye, Loader2, Plus, Settings2, Wand2, X } from "lucide-react";
+import { Braces, Eye, History, Loader2, Plus, Settings2, Wand2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_RESPONSE, type CapturedRequest, type ResponseConfig } from "@/lib/types";
 import { PLACEHOLDER_HELP, hasPlaceholders, renderTemplate, type TemplateContext } from "@/lib/template";
@@ -50,6 +50,51 @@ const DEMO: TemplateContext = {
 
 const toCtx = (r: CapturedRequest): TemplateContext => ({ ...r, body: r.bodyEncoding === "text" ? r.body : "" });
 
+// ---- unsaved-draft storage (per webhook, in this browser) ----
+const draftKey = (hookId: string) => `hooknest-response-draft-${hookId}`;
+
+function sameConfig(a: ResponseConfig, b: ResponseConfig): boolean {
+  return (
+    a.status === b.status &&
+    a.contentType === b.contentType &&
+    a.body === b.body &&
+    JSON.stringify(a.headers.map((h) => [h.key, h.value])) === JSON.stringify(b.headers.map((h) => [h.key, h.value]))
+  );
+}
+
+function readDraft(hookId: string): ResponseConfig | null {
+  try {
+    const raw = localStorage.getItem(draftKey(hookId));
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (typeof d?.status !== "number" || typeof d?.body !== "string" || !Array.isArray(d?.headers)) return null;
+    return { status: d.status, contentType: String(d.contentType ?? ""), body: d.body, headers: d.headers };
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(hookId: string, cfg: ResponseConfig) {
+  try {
+    localStorage.setItem(draftKey(hookId), JSON.stringify(cfg));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function clearDraft(hookId: string) {
+  try {
+    localStorage.removeItem(draftKey(hookId));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** True when this browser holds unsaved response edits for the webhook. */
+export function hasResponseDraft(hookId: string): boolean {
+  return readDraft(hookId) !== null;
+}
+
 export function ResponseSettings({
   hookId,
   sample,
@@ -60,6 +105,8 @@ export function ResponseSettings({
   onClose: () => void;
 }) {
   const [cfg, setCfg] = useState<ResponseConfig | null>(null);
+  const [saved, setSaved] = useState<ResponseConfig | null>(null);
+  const [restored, setRestored] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const bodyRef = useRef<HTMLTextAreaElement>(null);
@@ -67,15 +114,41 @@ export function ResponseSettings({
   useEffect(() => {
     fetch(`/api/hooks/${hookId}/config`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(setCfg)
-      .catch(() => setCfg(DEFAULT_RESPONSE));
+      .catch(() => DEFAULT_RESPONSE)
+      .then((server: ResponseConfig) => {
+        setSaved(server);
+        const draft = readDraft(hookId);
+        if (draft && !sameConfig(draft, server)) {
+          setCfg(draft);
+          setRestored(true);
+        } else {
+          clearDraft(hookId);
+          setCfg(server);
+        }
+      });
   }, [hookId]);
+
+  const dirty = !!cfg && !!saved && !sameConfig(cfg, saved);
+
+  // Keep unsaved edits as a draft in this browser, so closing the dialog
+  // (or reloading the page) never loses them.
+  useEffect(() => {
+    if (!cfg || !saved) return;
+    if (dirty) writeDraft(hookId, cfg);
+    else clearDraft(hookId);
+  }, [cfg, saved, dirty, hookId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const discard = () => {
+    if (dirty && !confirm("Discard your unsaved response changes?")) return;
+    clearDraft(hookId);
+    onClose();
+  };
 
   const ctx = useMemo(() => (sample ? toCtx(sample) : DEMO), [sample]);
 
@@ -99,6 +172,7 @@ export function ResponseSettings({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not save");
+      clearDraft(hookId);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save");
@@ -128,13 +202,10 @@ export function ResponseSettings({
   const noBody = cfg ? [204, 304].includes(cfg.status) : false;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/60"
-      onClick={onClose}
-    >
+    // Clicking the backdrop deliberately does nothing, so a stray click can't close the editor.
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm dark:bg-black/60">
       <div
         className="glass glow-border scrollbar-thin max-h-[92vh] w-full max-w-5xl animate-fade-in overflow-y-auto rounded-2xl bg-white/95! shadow-2xl dark:bg-ink-900/95!"
-        onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="resp-title"
@@ -143,16 +214,35 @@ export function ResponseSettings({
           <div>
             <h2 id="resp-title" className="flex items-center gap-2 font-display font-semibold text-slate-900 dark:text-white">
               <Settings2 className="h-5 w-5 text-brand-600 dark:text-brand-400" /> Response
+              {dirty && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 font-sans text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" /> Unsaved changes
+                </span>
+              )}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               What your webhook URL sends back. Use <code className="font-mono text-brand-700 dark:text-brand-300">{"{{placeholders}}"}</code> to
               return values from each incoming request.
             </p>
           </div>
-          <button type="button" onClick={onClose} className="btn-ghost px-2!" aria-label="Close">
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn-ghost px-2!"
+            aria-label="Close"
+            title={dirty ? "Close (your unsaved changes are kept as a draft)" : "Close"}
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {restored && dirty && (
+          <div className="mx-5 mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+            <History className="h-4 w-4 shrink-0" />
+            Restored your unsaved changes from last time. Save them to make them live, or discard them to go back to the saved
+            response.
+          </div>
+        )}
 
         {!cfg || !preview ? (
           <div className="flex justify-center p-10">
@@ -279,8 +369,8 @@ export function ResponseSettings({
                 </div>
                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                   Tip: in a request&apos;s detail view, click any body key, query name or header name to copy its placeholder. With a JSON
-                  content type, string values are escaped for you; use <code className="font-mono">{"{{json …}}"}</code> to insert objects or
-                  quoted values.
+                  content type, string values are escaped for you. <code className="font-mono">{"{{json …}}"}</code> inserts objects, numbers
+                  or quoted strings as-is, with or without quotes around it.
                 </p>
               </div>
 
@@ -324,15 +414,22 @@ export function ResponseSettings({
                 {error}
               </p>
             )}
-            <div className="flex justify-between gap-2 border-t border-slate-200/80 pt-4 lg:col-span-2 dark:border-white/[0.06]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-4 lg:col-span-2 dark:border-white/[0.06]">
               <button type="button" onClick={() => setCfg(DEFAULT_RESPONSE)} className="btn-ghost">
                 Reset to default
               </button>
-              <div className="flex gap-2">
-                <button type="button" onClick={onClose} className="btn-ghost">
-                  Cancel
+              <div className="flex flex-wrap items-center gap-2">
+                {dirty && (
+                  <span className="hidden text-[11px] text-slate-500 sm:inline">Changes are kept as a draft until you save or discard.</span>
+                )}
+                <button
+                  type="button"
+                  onClick={dirty ? discard : onClose}
+                  className={`btn-ghost ${dirty ? "hover:bg-rose-500/10! hover:text-rose-600! dark:hover:text-rose-300!" : ""}`}
+                >
+                  {dirty ? "Discard changes" : "Close"}
                 </button>
-                <button type="button" onClick={save} disabled={saving} className="btn-primary px-5">
+                <button type="button" onClick={save} disabled={saving || !dirty} className="btn-primary px-5">
                   {saving && <Loader2 className="h-4 w-4 animate-spin" />} Save response
                 </button>
               </div>
