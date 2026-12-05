@@ -185,8 +185,14 @@ export async function getDeliveries(hookId: string, reqIds: string[]): Promise<R
   const key = deliveriesKey(hookId);
   let values: (string | null)[];
   if (redis) {
-    const res = await redis.hmget<Record<string, string | null>>(key, ...reqIds);
-    values = reqIds.map((id) => (res ? (res[id] ?? null) : null));
+    // With automaticDeserialization off, Upstash returns hmget as a raw array in
+    // field order; with it on, as an object keyed by field. Handle both.
+    const res = (await redis.hmget(key, ...reqIds)) as unknown;
+    values = reqIds.map((id, i) => {
+      if (Array.isArray(res)) return (res[i] as string | null) ?? null;
+      if (res && typeof res === "object") return ((res as Record<string, string | null>)[id] as string | null) ?? null;
+      return null;
+    });
   } else {
     const h = mem.hashes.get(key);
     values = reqIds.map((id) => h?.get(id) ?? null);
