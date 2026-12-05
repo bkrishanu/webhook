@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bookmark, Link2, RefreshCw, Send, Settings2, Sparkles } from "lucide-react";
+import { Activity, AlertTriangle, Bookmark, Braces, RefreshCw, Send, Settings2, Sparkles, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CapturedRequest } from "@/lib/types";
@@ -101,6 +101,8 @@ export function Inbox({ hookId }: { hookId: string }) {
 
   const selected = requests.find((r) => r.id === selectedId) ?? null;
 
+  const lastMinute = useMemo(() => requests.filter((r) => now - r.receivedAt < 60_000).length, [requests, now]);
+
   const deleteOne = async (id: string) => {
     setRequests((prev) => prev.filter((r) => r.id !== id));
     setSelectedId(null);
@@ -121,28 +123,20 @@ export function Inbox({ hookId }: { hookId: string }) {
     router.push(`/inbox/${id}`);
   };
 
-  const sampleCurl = `curl -X POST '${webhookUrl}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"event":"order.created","id":1234}'`;
+  const sampleCurl = `curl -X POST '${webhookUrl}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"event":"order.created","order":{"id":1234}}'`;
 
   return (
     <div className="flex min-h-screen flex-col lg:h-screen">
       {/* Top bar */}
-      <header className="border-b border-slate-200 bg-white/80 backdrop-blur dark:border-ink-800 dark:bg-ink-900/80">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/70 backdrop-blur-xl dark:border-white/[0.06] dark:bg-ink-950/70">
         <div className="flex items-center justify-between gap-3 px-4 py-3 lg:px-6">
           <Logo />
           <div className="flex items-center gap-1 sm:gap-2">
-            <button
-              type="button"
-              onClick={() => setShowSettings(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-brand-50 hover:text-brand-700 dark:text-slate-300 dark:hover:bg-ink-800 dark:hover:text-brand-300"
-            >
+            <button type="button" onClick={() => setShowSettings(true)} className="btn-ghost">
               <Settings2 className="h-4 w-4" />
               <span className="hidden sm:inline">Response</span>
             </button>
-            <button
-              type="button"
-              onClick={createNew}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700"
-            >
+            <button type="button" onClick={createNew} className="btn-primary">
               <Sparkles className="h-4 w-4" />
               <span className="hidden sm:inline">New URL</span>
             </button>
@@ -151,37 +145,66 @@ export function Inbox({ hookId }: { hookId: string }) {
         </div>
       </header>
 
-      {/* URL card */}
-      <div className="bg-gradient-to-r from-brand-700 via-brand-600 to-teal-600 px-4 py-4 text-white lg:px-6 dark:from-brand-900 dark:via-brand-800 dark:to-teal-900">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="mb-1 flex items-center gap-2 text-xs font-semibold tracking-wider text-brand-100 uppercase">
-              <Link2 className="h-3.5 w-3.5" /> Your webhook URL
-              <span className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2 py-0.5 text-[10px] tracking-normal normal-case">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-300 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-300" />
+      {/* Endpoint console */}
+      <div className="px-4 pt-4 lg:px-6">
+        <div className="glass glow-border relative overflow-hidden rounded-2xl">
+          {/* scanning light */}
+          <div
+            className="pointer-events-none absolute inset-y-0 left-0 w-1/4 animate-scan bg-gradient-to-r from-transparent via-brand-400/[0.07] to-transparent"
+            aria-hidden="true"
+          />
+          <div className="relative flex flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="mb-2 flex items-center gap-3">
+                <span className="label-xs">Endpoint</span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-600 uppercase dark:text-emerald-300">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  </span>
+                  Listening
                 </span>
-                Listening
-              </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-white/[0.08] dark:bg-ink-950/80">
+                  <span className="shrink-0 rounded bg-brand-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-brand-700 dark:text-brand-300">
+                    ANY
+                  </span>
+                  <code className="min-w-0 truncate font-mono text-sm text-slate-800 sm:text-[15px] dark:text-white">{webhookUrl}</code>
+                </div>
+                <CopyButton text={webhookUrl} label="Copy" className="py-2.5!" />
+              </div>
+              <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+                <Bookmark className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  Dashboard: <code className="font-mono text-slate-600 dark:text-slate-400">{dashboardUrl}</code>
+                </span>
+                <CopyButton text={dashboardUrl} className="px-1.5! py-1!" />
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <code className="min-w-0 truncate rounded-lg bg-black/20 px-3 py-2 font-mono text-sm sm:text-base">{webhookUrl}</code>
-              <CopyButton text={webhookUrl} label="Copy" className="bg-white! text-brand-700! hover:bg-brand-50!" />
+
+            <div className="grid grid-cols-3 gap-2 xl:w-[26rem]">
+              <Stat icon={<Activity className="h-3.5 w-3.5" />} label="Captured" value={String(requests.length)} />
+              <Stat icon={<Zap className="h-3.5 w-3.5" />} label="Last 60s" value={String(lastMinute)} />
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="group rounded-xl border border-slate-200 bg-white/60 p-3 text-left transition hover:border-accent-400/50 dark:border-white/[0.06] dark:bg-white/[0.02] dark:hover:bg-accent-500/10"
+              >
+                <div className="label-xs flex items-center gap-1.5">
+                  <Braces className="h-3.5 w-3.5 text-accent-500 dark:text-accent-400" /> Response
+                </div>
+                <div className="mt-1 truncate font-display text-sm font-semibold text-slate-700 group-hover:text-accent-600 dark:text-slate-200 dark:group-hover:text-accent-300">
+                  Configure →
+                </div>
+              </button>
             </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-brand-50">
-            <Bookmark className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">
-              Bookmark to return: <code className="font-mono">{dashboardUrl}</code>
-            </span>
-            <CopyButton text={dashboardUrl} className="bg-white/15! text-white! hover:bg-white/25!" />
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 lg:px-6 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
+        <div className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2 text-sm text-amber-800 lg:mx-6 dark:text-amber-300">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {error}
           <button type="button" onClick={() => load(true)} className="ml-auto inline-flex items-center gap-1 font-medium underline">
             <RefreshCw className="h-3.5 w-3.5" /> Retry
@@ -190,11 +213,9 @@ export function Inbox({ hookId }: { hookId: string }) {
       )}
 
       {/* Main */}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 gap-4 p-4 lg:px-6">
         <aside
-          className={`w-full shrink-0 border-r border-slate-200 bg-white lg:block lg:w-80 xl:w-96 dark:border-ink-800 dark:bg-ink-900 ${
-            selected ? "hidden" : "block"
-          }`}
+          className={`glass w-full shrink-0 overflow-hidden rounded-2xl lg:flex lg:w-80 xl:w-96 ${selected ? "hidden" : "flex"} flex-col`}
         >
           <RequestList
             requests={filtered}
@@ -210,26 +231,37 @@ export function Inbox({ hookId }: { hookId: string }) {
           />
         </aside>
 
-        <main className={`scrollbar-thin min-w-0 flex-1 overflow-y-auto p-4 lg:block lg:p-6 ${selected ? "block" : "hidden"}`}>
+        <main className={`scrollbar-thin min-w-0 flex-1 overflow-y-auto lg:block ${selected ? "block" : "hidden"}`}>
           {selected ? (
             <RequestDetail req={selected} onDelete={() => deleteOne(selected.id)} onBack={() => setSelectedId(null)} />
           ) : (
             loaded && (
               <div className="mx-auto flex max-w-2xl flex-col items-center py-12 text-center">
-                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400">
-                  <Send className="h-8 w-8" />
+                <div className="relative mb-6">
+                  <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-brand-400 to-accent-500 opacity-40 blur-xl" />
+                  <div className="glass relative flex h-16 w-16 items-center justify-center rounded-2xl text-brand-600 dark:text-brand-300">
+                    <Send className="h-7 w-7" />
+                  </div>
                 </div>
-                <h2 className="text-xl font-semibold text-slate-900 dark:text-white">Waiting for your first request</h2>
-                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                  Send any HTTP request to your webhook URL and it appears here within a few seconds. Requests are kept for 7 days
-                  (up to {MAX_REQUESTS}).
+                <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-white">Awaiting first signal</h2>
+                <p className="mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
+                  Send any HTTP request to your endpoint and it appears here within seconds. Requests are kept for 7 days (up to{" "}
+                  {MAX_REQUESTS}).
                 </p>
-                <div className="mt-6 w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left dark:border-ink-800 dark:bg-ink-900">
-                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2 dark:border-ink-800">
-                    <span className="text-xs font-semibold text-slate-500 uppercase">Try it with cURL</span>
+                <div className="glass mt-8 w-full overflow-hidden rounded-xl text-left">
+                  <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-2 dark:border-white/[0.06]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-rose-400/70" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-amber-400/70" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/70" />
+                      <span className="label-xs ml-2">terminal</span>
+                    </div>
                     <CopyButton text={sampleCurl} label="Copy" />
                   </div>
-                  <pre className="scrollbar-thin overflow-x-auto p-4 font-mono text-xs text-slate-700 dark:text-slate-300">{sampleCurl}</pre>
+                  <pre className="scrollbar-thin overflow-x-auto p-4 font-mono text-xs leading-relaxed text-slate-700 dark:text-brand-100/90">
+                    <span className="text-accent-500 select-none">$ </span>
+                    {sampleCurl}
+                  </pre>
                 </div>
               </div>
             )
@@ -237,7 +269,21 @@ export function Inbox({ hookId }: { hookId: string }) {
         </main>
       </div>
 
-      {showSettings && <ResponseSettings hookId={hookId} onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <ResponseSettings hookId={hookId} sample={selected ?? requests[0] ?? null} onClose={() => setShowSettings(false)} />
+      )}
+    </div>
+  );
+}
+
+function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white/60 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+      <div className="label-xs flex items-center gap-1.5">
+        <span className="text-brand-600 dark:text-brand-400">{icon}</span>
+        {label}
+      </div>
+      <div className="mt-1 font-display text-xl font-semibold tabular-nums text-slate-900 dark:text-white">{value}</div>
     </div>
   );
 }

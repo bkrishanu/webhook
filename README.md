@@ -1,6 +1,6 @@
 # HookNest — Webhook Inspector
 
-HookNest gives every visitor a **permanent webhook URL** and shows each HTTP request sent to it, live, in a clean green dashboard. It's a self-hosted alternative to webhook.site, built with **Next.js (React + Node.js API routes)**, **Tailwind CSS** and **Upstash Redis**, and it runs on **Vercel**.
+HookNest gives every visitor a **permanent webhook URL** and shows each HTTP request sent to it, live, in a dark, cyan-and-violet dashboard. It's a self-hosted alternative to webhook.site, built with **Next.js (React + Node.js API routes)**, **Tailwind CSS** and **Upstash Redis**, and it runs on **Vercel**.
 
 ## Live app
 
@@ -15,7 +15,7 @@ HookNest gives every visitor a **permanent webhook URL** and shows each HTTP req
 ### How to use it
 
 1. Open the homepage. You're given your own webhook URL and taken to your dashboard.
-2. Copy the **webhook URL** from the green bar and paste it into the service that sends webhooks (Stripe, GitHub, your own app and so on).
+2. Copy the **webhook URL** from the Endpoint panel and paste it into the service that sends webhooks (Stripe, GitHub, your own app and so on).
 3. Bookmark the **dashboard link** so you can return to your requests from any device.
 
 Each person who opens the homepage gets a different `<id>`, so everyone sees only their own requests.
@@ -35,13 +35,45 @@ curl -X POST https://webhook-olive-chi.vercel.app/h/<id> \
 - Shows the method, path, query parameters, headers, body, IP, user agent, size and time of every request.
 - Pretty-printed, collapsible **JSON viewer**, a form-field table and base64 display for binary bodies.
 - **Custom response:** set the status code, content type, body and extra headers your URL replies with.
+- **Dynamic responses:** use `{{placeholders}}` in the response body and header values to send back attributes from each incoming request (see below). A live preview, click-to-insert placeholders and a **Response sent** panel on every request show what callers received.
 - **Search and method filter**, **copy as cURL**, **delete** one request or **clear all**.
-- **Live updates** every 3 seconds (paused while the tab is hidden), and **dark mode**.
+- **Live updates** every 3 seconds (paused while the tab is hidden). Dark theme by default, with a light theme toggle.
 - No login. The user's ID is kept in the browser, and the dashboard link (`/inbox/<id>`) can be bookmarked to open it on any device.
 
 Retention: requests are kept for **7 days**, with up to **500 per URL**. Request bodies are stored up to 100 KB.
 
 > **Privacy note:** anyone who knows a webhook ID can view its requests. This is the same model webhook.site uses. Don't send production secrets to it.
+
+## Dynamic responses (templates)
+
+Open **Response** in the dashboard and write placeholders into the body or header values. They are filled from each incoming request:
+
+| Placeholder | Value |
+|---|---|
+| `{{body.order.id}}`, `{{body.items[0].sku}}` | Field from a JSON or form-encoded body |
+| `{{body}}` | The raw body text |
+| `{{json body.order}}` | The value encoded as JSON (objects, arrays, quoted strings) |
+| `{{query.page}}` | Query string parameter |
+| `{{headers.x-request-id}}` | Request header (case-insensitive) |
+| `{{method}}`, `{{path}}`, `{{url}}`, `{{ip}}`, `{{contentType}}`, `{{userAgent}}`, `{{size}}` | Request details |
+| `{{request.id}}` | The HookNest request ID |
+| `{{timestamp}}`, `{{timestamp.iso}}`, `{{timestamp.unix}}` | Time received (ms, ISO 8601, seconds) |
+| `{{uuid}}` | A random UUID |
+| `{{body.status \| pending}}` | Fallback text if the value is missing or empty |
+
+Missing values become an empty string. When the content type contains `json`, string values are escaped, so `"{{body.note}}"` stays valid JSON even if the note contains quotes. Example:
+
+```json
+{
+  "received": true,
+  "orderId": {{body.order.id}},
+  "event": "{{body.event}}",
+  "customer": {{json body.customer}},
+  "trace": "{{headers.x-trace-id}}"
+}
+```
+
+Tip: in a request's detail view, click a body key, query name or header name to copy its placeholder.
 
 ## Deploying to Vercel
 
@@ -91,5 +123,6 @@ app/
   h/[id]/[[...path]]/route.ts  # webhook capture endpoint
   api/hooks/[id]/...           # dashboard API
 components/                    # UI (Inbox, RequestList, RequestDetail, JsonView, ResponseSettings…)
+lib/template.ts                # {{placeholder}} rendering for dynamic responses
 lib/store.ts                   # Upstash Redis storage (in-memory fallback for local dev)
 ```

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getConfig, saveRequest } from "@/lib/store";
 import { badHookId, handleError, isValidHookId } from "@/lib/api";
-import { CapturedRequest, MAX_BODY_BYTES } from "@/lib/types";
+import { CapturedRequest, MAX_BODY_BYTES, MAX_STORED_RESPONSE_CHARS } from "@/lib/types";
+import { renderTemplate, type TemplateContext } from "@/lib/template";
 
 export const dynamic = "force-dynamic";
 
@@ -59,24 +60,43 @@ async function capture(req: NextRequest, ctx: Ctx) {
       receivedAt: Date.now(),
     };
 
-    await saveRequest(captured);
     const config = await getConfig(id);
+
+    // Fill template placeholders ({{body.x}}, {{headers.y}}, ...) from this request.
+    // Use the full body text, not the stored (possibly truncated) copy.
+    const ctx: TemplateContext = { ...captured, body: isText ? new TextDecoder().decode(buf) : "" };
+    const jsonMode = /json/i.test(config.contentType);
+    const responseBody = renderTemplate(config.body, ctx, jsonMode);
 
     const resHeaders = new Headers(CORS);
     if (config.contentType) resHeaders.set("Content-Type", config.contentType);
     for (const h of config.headers) {
       if (h.key.trim()) {
         try {
-          resHeaders.set(h.key.trim(), h.value);
+          resHeaders.set(h.key.trim(), renderTemplate(h.value, ctx).replace(/[\r\n]+/g, " "));
         } catch {
-          /* ignore invalid header names */
+          /* ignore invalid header names or values */
         }
       }
     }
     resHeaders.set("X-HookNest-Request-Id", captured.id);
 
     const noBody = req.method === "HEAD" || [204, 304].includes(config.status);
-    return new NextResponse(noBody ? null : config.body, { status: config.status, headers: resHeaders });
+    const sentBody = noBody ? "" : responseBody;
+    const sentHeaders: Record<string, string> = {};
+    resHeaders.forEach((v, k) => {
+      if (!k.startsWith("access-control-")) sentHeaders[k] = v;
+    });
+    captured.response = {
+      status: config.status,
+      contentType: config.contentType,
+      body: sentBody.slice(0, MAX_STORED_RESPONSE_CHARS),
+      bodyTruncated: sentBody.length > MAX_STORED_RESPONSE_CHARS || undefined,
+      headers: sentHeaders,
+    };
+
+    await saveRequest(captured);
+    return new NextResponse(noBody ? null : sentBody, { status: config.status, headers: resHeaders });
   } catch (err) {
     return handleError(err);
   }
