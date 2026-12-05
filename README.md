@@ -2,6 +2,21 @@
 
 HookNest gives every visitor a **permanent webhook URL** and shows each HTTP request sent to it, live, in a dark, cyan-and-violet dashboard. It's a self-hosted alternative to webhook.site, built with **Next.js (React + Node.js API routes)**, **Tailwind CSS** and **Upstash Redis**, and it runs on **Vercel**.
 
+![HookNest dashboard: live request stream, request detail with a pretty-printed JSON body](docs/screenshots/dashboard.png)
+
+## Screenshots
+
+| Dynamic response editor | Response sent to the caller |
+|---|---|
+| ![Response editor with {{placeholder}} chips, starter templates and a live preview](docs/screenshots/response-editor.png) | ![Response sent panel showing the rendered JSON body and response headers](docs/screenshots/response-sent.png) |
+
+<details>
+<summary>Light theme</summary>
+
+![HookNest dashboard in the light theme](docs/screenshots/light-mode.png)
+
+</details>
+
 ## Live app
 
 **https://webhook-olive-chi.vercel.app**
@@ -52,7 +67,7 @@ Open **Response** in the dashboard and write placeholders into the body or heade
 |---|---|
 | `{{body.order.id}}`, `{{body.items[0].sku}}` | Field from a JSON or form-encoded body |
 | `{{body}}` | The raw body text |
-| `{{json body.order}}` | The value encoded as JSON (objects, arrays, quoted strings) |
+| `{{json body.order}}` | The value encoded as JSON (objects, arrays, quoted strings). Writing it inside quotes, `"{{json body.name}}"`, also works and doesn't double the quotes |
 | `{{query.page}}` | Query string parameter |
 | `{{headers.x-request-id}}` | Request header (case-insensitive) |
 | `{{method}}`, `{{path}}`, `{{url}}`, `{{ip}}`, `{{contentType}}`, `{{userAgent}}`, `{{size}}` | Request details |
